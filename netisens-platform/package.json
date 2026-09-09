@@ -2,11 +2,15 @@
   "name": "netisens-platform",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": ">=18.17 <21"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "next": "14.2.3",

@@ -54,10 +54,12 @@ export type HubResource = {
   uploader?: Profile
 }
 
+export type PostType = 'announcement' | 'assignment' | 'question' | 'resource' | 'task'
+
 export type Post = {
   id: string
   author_id: string
-  type: 'announcement' | 'assignment' | 'question' | 'resource' | 'task'
+  type: PostType
   title: string
   content: string
   due_date?: string
@@ -118,7 +120,44 @@ export const RANK_TITLES = [
   { min: 2000, title: 'Elite', color: '#f43f5e' },
 ]
 
+// Single source of truth for rank colors used across the app.
+export const RANK_COLORS: Record<string, string> = RANK_TITLES.reduce((acc, r) => {
+  acc[r.title] = r.color
+  return acc
+}, {} as Record<string, string>)
+
 export function getRankTitle(points: number) {
   const rank = [...RANK_TITLES].reverse().find(r => points >= r.min)
   return rank || RANK_TITLES[0]
+}
+
+// Returns next rank or null if already at top.
+export function getNextRank(currentTitle: string) {
+  const idx = RANK_TITLES.findIndex(r => r.title === currentTitle)
+  if (idx < 0 || idx >= RANK_TITLES.length - 1) return null
+  return RANK_TITLES[idx + 1]
+}
+
+export const POST_TYPES: readonly PostType[] = [
+  'announcement',
+  'assignment',
+  'question',
+  'resource',
+  'task',
+] as const
+
+export const POST_TYPE_ICONS: Record<PostType, string> = {
+  announcement: '📢',
+  assignment: '📝',
+  question: '❓',
+  resource: '📚',
+  task: '✅',
+}
+
+export const POST_TYPE_STYLES: Record<string, string> = {
+  announcement: 'badge-announcement',
+  assignment: 'badge-assignment',
+  question: 'badge-question',
+  resource: 'badge-resource',
+  task: 'badge-task',
 }

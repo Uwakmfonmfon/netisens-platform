@@ -1,168 +1,115 @@
-# 🏫 Netisens Learning Platform
+# Netisens Platform
 
-A full-stack teacher-student learning platform built with Next.js + Supabase. Designed for Netisens ICT Hub, Uyo.
+A Next.js 14 + Supabase learning platform for Netisens (Uyo). Instructors run classes, students earn points across ranks, submit assignments, post updates, and chat with each other in real time.
 
----
+## Tech stack
 
-## ✨ Features
+- **Framework**: Next.js 14.2.3 (Pages Router) + React 18 + TypeScript (`strict`)
+- **Backend / DB**: Supabase (PostgreSQL, Auth, Realtime) with RLS policies
+- **Styling**: Tailwind CSS with custom design tokens
+- **Icons**: lucide-react
+- **Notifications**: react-hot-toast
+- **Dates**: date-fns
 
-### For You (Instructor)
-- Post announcements, assignments, tasks, questions, and resources
-- Grade student submissions with scores and feedback
-- View all students, their progress, points, and activity
-- Send direct messages to any student
-- Manually adjust student points (award or deduct)
-- Real-time notifications when students submit or ask questions
+## Project layout
 
-### For Students
-- View and respond to all class posts
-- Submit assignments and receive grades
-- Ask questions and reply in discussions
-- Connect with classmates (peer network)
-- Track XP, rank, streak, and leaderboard position
-- Access resources and bookmarks
-- Direct message instructor and classmates
-
-### Platform Features
-- 🏆 **Ranking System**: Novice → Apprentice → Scholar → Expert → Master → Elite
-- 🔔 **Real-time Notifications** via Supabase
-- 💬 **Direct Messaging** (instructor ↔ student, student ↔ student)
-- 📊 **Leaderboard** with podium display
-- 🔐 **Class Code** registration (students need `NETISENS2024` to join)
-- 📱 **Fully Responsive** (mobile + desktop)
-
----
-
-## 🚀 Setup Instructions
-
-### Step 1 — Create Supabase Project
-1. Go to [supabase.com](https://supabase.com) → New Project
-2. Name it `netisens-platform`, pick a strong password
-3. Wait for it to provision (~2 minutes)
-
-### Step 2 — Run the Database Schema
-1. In your Supabase dashboard → **SQL Editor**
-2. Open the file `supabase-schema.sql` from this project
-3. Paste the entire contents and click **Run**
-4. You should see all tables created successfully
-
-### Step 3 — Get Your Supabase Keys
-In Supabase dashboard → **Project Settings** → **API**:
-- Copy `Project URL`
-- Copy `anon / public` key
-
-### Step 4 — Configure Environment Variables
-Create a file called `.env.local` in the project root:
-```
-NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key-here
-NEXT_PUBLIC_INSTRUCTOR_EMAIL=your-email@example.com
-```
-Replace `your-email@example.com` with your actual email — this email gets instructor (admin) access automatically when you register.
-
-### Step 5 — Enable Email Auth in Supabase
-1. Supabase dashboard → **Authentication** → **Providers**
-2. Make sure **Email** is enabled
-3. Under **Email** settings, you can disable "Confirm email" for easier testing (re-enable in production)
-
-### Step 6 — Deploy to Vercel
-**Option A — Via Vercel CLI:**
-```bash
-npm install -g vercel
-cd netisens-platform
-npm install
-vercel
-```
-Follow the prompts. When asked for environment variables, add the three from Step 4.
-
-**Option B — Via GitHub:**
-1. Push this project to a GitHub repo
-2. Go to [vercel.com](https://vercel.com) → New Project → Import from GitHub
-3. Add your environment variables in Vercel's dashboard
-4. Click Deploy
-
-### Step 7 — Create Your Instructor Account
-1. Visit your deployed site
-2. Click **Join Class**
-3. Register with the email you set as `NEXT_PUBLIC_INSTRUCTOR_EMAIL`
-4. Use class code: `NETISENS2024`
-5. You'll automatically get instructor (admin) access
-
-### Step 8 — Share With Students
-Give students:
-- Your platform URL
-- Class code: `NETISENS2024`
-
-They register, you see them in your Students page immediately.
-
----
-
-## 🎮 How Points Work
-
-| Action | Points Earned |
-|--------|--------------|
-| Reply to a post | +5 pts |
-| Accept a connection | +10 pts |
-| Assignment graded | Score% × points_value |
-| Instructor manually awards | Custom |
-
-## 🏅 Rank Tiers
-
-| Rank | Points Required |
-|------|----------------|
-| Novice | 0 |
-| Apprentice | 100 |
-| Scholar | 300 |
-| Expert | 600 |
-| Master | 1,000 |
-| Elite | 2,000 |
-
----
-
-## 🛠 Tech Stack
-- **Frontend**: Next.js 14 + TypeScript + Tailwind CSS
-- **Backend/DB**: Supabase (PostgreSQL + Auth + Realtime)
-- **Hosting**: Vercel
-- **Fonts**: Space Grotesk + Inter
-
----
-
-## 📁 Project Structure
 ```
 netisens-platform/
-├── pages/
-│   ├── index.tsx          # Login / Register
-│   ├── dashboard.tsx      # Main dashboard
-│   ├── posts/
-│   │   ├── index.tsx      # Posts feed
-│   │   └── [id].tsx       # Single post + replies
-│   ├── assignments.tsx    # Assignments list
-│   ├── students.tsx       # Student management (instructor)
-│   ├── community.tsx      # Student connections
-│   ├── leaderboard.tsx    # Rankings
-│   ├── messages.tsx       # Direct messaging
-│   ├── notifications.tsx  # Notification center
-│   ├── resources.tsx      # Resources hub
-│   └── profile.tsx        # User profile
 ├── components/
-│   └── Layout.tsx         # Sidebar + nav shell
+│   └── Layout.tsx              # App shell, sidebar, topbar, realtime presence
 ├── lib/
-│   └── supabase.ts        # Client + type definitions
-├── styles/
-│   └── globals.css        # Global styles + design tokens
-└── supabase-schema.sql    # Full DB schema — run this first!
+│   └── supabase.ts             # Supabase client, shared types, rank tiers,
+│                               # post types, helpers (getNextRank, etc.)
+├── pages/
+│   ├── _app.tsx                # Auth provider, profile loader, presence
+│   ├── _document.tsx           # HTML shell, fonts, theme color, favicon
+│   ├── 404.tsx                 # Not-found page
+│   ├── index.tsx               # Login / register / join-by-code
+│   ├── dashboard.tsx           # Student dashboard (class-scoped stats)
+│   ├── community.tsx           # Leaderboard + community feed
+│   ├── assignments.tsx         # Assignment list (students + instructors)
+│   ├── profile.tsx             # Self profile editor + rank progress
+│   ├── messages.tsx            # DM-style inbox (RLS-filtered realtime)
+│   ├── notifications.tsx       # In-app notification feed
+│   ├── leaderboard.tsx         # Class-scoped top 100
+│   ├── resources.tsx           # Reading list (instructor resources)
+│   ├── students.tsx            # Instructor roster + point adjustments
+│   ├── setup-class.tsx         # First-run class creation
+│   ├── switch-class.tsx        # Move to a different existing class
+│   ├── instructor/
+│   │   └── [id].tsx            # Public instructor profile + their class
+│   ├── instructor-hub.tsx      # Cross-instructor collaboration feed
+│   └── posts/
+│       ├── index.tsx           # Create / list posts (filtered by role)
+│       └── [id].tsx            # Post detail, replies, submissions, grading
+├── supabase/
+│   └── migrations/
+│       └── 0001_cleanup.sql    # Drop legacy columns, tighten RLS,
+│                               # add create_notification() RPC
+├── package.json
+├── tsconfig.json
+├── tailwind.config.ts
+├── postcss.config.js
+└── vercel.json
 ```
 
----
+## Environment
 
-## 🔧 Customization
+Create `.env.local`:
 
-**Change class code**: In `pages/index.tsx`, find `const CLASS_CODE = 'NETISENS2024'` and change it.
+```bash
+NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
 
-**Change points for actions**: Edit the point values in the relevant page files (posts/[id].tsx for replies, community.tsx for connections).
+# Optional. Students join the class whose `class_code` matches this.
+# Default fallback in code: NETISENS2026
+NEXT_PUBLIC_INSTRUCTOR_CODE=NETISENS2026
+```
 
-**Add more badge types**: Use the `badges` table — insert rows manually in Supabase or add a badge-awarding UI.
+## Getting started
 
----
+```bash
+npm install
+npm run dev
+```
 
-Built with ❤️ for Netisens ICT Hub, Uyo, Akwa Ibom.
+## Database migrations
+
+After linking your Supabase project, run the cleanup migration in the SQL editor:
+
+```bash
+# File: supabase/migrations/0001_cleanup.sql
+```
+
+It drops the now-redundant `profiles.class_code` column and tightens the
+notifications insert policy so only a SECURITY DEFINER RPC (or the row's
+own user) can create notification rows.
+
+## Scripts
+
+| Script            | Purpose                                |
+| ----------------- | -------------------------------------- |
+| `npm run dev`     | Start the dev server                   |
+| `npm run build`   | Production build                       |
+| `npm run start`   | Run the production build               |
+| `npm run lint`    | Next.js / ESLint                       |
+| `npm run typecheck` | `tsc --noEmit` strict type check     |
+
+## Architecture notes
+
+- **Multi-class**: one instructor owns one `classes` row; students join via `class_code`.
+- **Atomic point updates** use a `SECURITY DEFINER` RPC (`increment_points`)
+  with a fallback to read-then-write when the RPC isn't installed yet.
+- **Realtime** channels are scoped via `filter` (e.g. `is_hub_post=eq.true`,
+  `class_id=eq.<uuid>`) so each user only receives events they're entitled
+  to see under RLS.
+- **Two-click confirmation** gates destructive actions (delete post,
+  delete reply, deduct points).
+- **Accessibility**: roles, aria-labels, `aria-current`, `role="tab"`,
+  `aria-selected`, `prefers-reduced-motion` (`motion-reduce:animate-none`)
+  on every animated element.
+
+## Deploy
+
+Deployed via `vercel.json`. Just connect the repo in Vercel and set the
+two `NEXT_PUBLIC_SUPABASE_*` env vars.

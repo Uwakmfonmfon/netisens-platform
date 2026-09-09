@@ -1,40 +1,30 @@
 import { useEffect, useState } from 'react'
 import Layout from '@/components/Layout'
 import { useAuth } from '@/pages/_app'
-import { supabase, type Post } from '@/lib/supabase'
+import {
+  supabase, type Post, POST_TYPES, POST_TYPE_ICONS, POST_TYPE_STYLES, type PostType,
+} from '@/lib/supabase'
 import Link from 'next/link'
 import toast from 'react-hot-toast'
 import { formatDistanceToNow } from 'date-fns'
-import { Plus, X, MessageSquare, ChevronDown, Search, Filter } from 'lucide-react'
+import { Plus, X, MessageSquare, Search } from 'lucide-react'
 
-const POST_TYPES = ['announcement', 'assignment', 'question', 'resource', 'task'] as const
-type PostType = typeof POST_TYPES[number]
+const FILTER_OPTIONS = ['all', ...POST_TYPES] as const
+type FilterType = typeof FILTER_OPTIONS[number]
 
-const TYPE_ICONS: Record<PostType, string> = {
-  announcement: '📢',
-  assignment: '📝',
-  question: '❓',
-  resource: '📚',
-  task: '✅',
-}
+const EMPTY_FORM = { type: 'announcement' as PostType, title: '', content: '', due_date: '', points_value: '', resource_url: '' }
 
 export default function Posts() {
   const { profile } = useAuth()
   const [posts, setPosts] = useState<Post[]>([])
   const [loading, setLoading] = useState(true)
   const [showCreate, setShowCreate] = useState(false)
-  const [filter, setFilter] = useState<PostType | 'all'>('all')
+  const [filter, setFilter] = useState<FilterType>('all')
   const [search, setSearch] = useState('')
-  const [form, setForm] = useState({
-    type: 'announcement' as PostType,
-    title: '',
-    content: '',
-    due_date: '',
-    points_value: '',
-    resource_url: '',
-  })
+  const [form, setForm] = useState({ ...EMPTY_FORM })
   const [submitting, setSubmitting] = useState(false)
   const [replyCounts, setReplyCounts] = useState<Record<string, number>>({})
+  const [myClassId, setMyClassId] = useState<string | null>(null)
 
   useEffect(() => {
     if (!profile) return
@@ -46,82 +36,91 @@ export default function Posts() {
     return () => { supabase.removeChannel(sub) }
   }, [profile])
 
+  const resolveClassId = async (): Promise<string | null> => {
+    if (profile?.role === 'instructor') {
+      const { data } = await supabase.from('classes').select('id').eq('instructor_id', profile.id).maybeSingle()
+      setMyClassId(data?.id ?? null)
+      return data?.id ?? null
+    }
+    setMyClassId(profile?.class_id ?? null)
+    return profile?.class_id ?? null
+  }
+
   const loadPosts = async () => {
     if (!profile) return
     setLoading(true)
+    try {
+      const classId = await resolveClassId()
+      if (!classId) { setPosts([]); setReplyCounts({}); setLoading(false); return }
 
-    let classId: string | null = null
-    if (profile.role === 'instructor') {
-      const { data: cls } = await supabase.from('classes').select('id').eq('instructor_id', profile.id).maybeSingle()
-      classId = cls?.id || null
-    } else {
-      classId = profile.class_id || null
-    }
+      const { data, error } = await supabase
+        .from('posts')
+        .select('*, author:profiles(full_name, role, rank_title)')
+        .eq('class_id', classId)
+        .eq('is_hub_post', false)
+        .order('created_at', { ascending: false })
+        .limit(100)
+      if (error) throw error
+      setPosts(data || [])
 
-    if (!classId) {
-      setPosts([])
-      setLoading(false)
-      return
-    }
-
-    const { data } = await supabase
-      .from('posts')
-      .select('*, author:profiles(full_name, role, rank_title)')
-      .eq('class_id', classId)
-      .eq('is_hub_post', false)
-      .order('created_at', { ascending: false })
-    
-    if (data) {
-      setPosts(data)
-      // Fetch reply counts
-      const counts: Record<string, number> = {}
-      await Promise.all(data.map(async post => {
-        const { count } = await supabase
+      // Batch fetch reply counts in one query.
+      if (data && data.length > 0) {
+        const postIds = data.map(p => p.id)
+        const { data: reps, error: repsErr } = await supabase
           .from('replies')
-          .select('*', { count: 'exact', head: true })
-          .eq('post_id', post.id)
-        counts[post.id] = count || 0
-      }))
-      setReplyCounts(counts)
+          .select('post_id')
+          .in('post_id', postIds)
+        if (repsErr) throw repsErr
+        const counts: Record<string, number> = {}
+        ;(reps || []).forEach(r => { counts[r.post_id] = (counts[r.post_id] || 0) + 1 })
+        setReplyCounts(counts)
+      } else {
+        setReplyCounts({})
+      }
+    } catch (e: any) {
+      toast.error('Failed to load posts: ' + (e?.message ?? 'unknown error'))
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }
 
   const createPost = async () => {
-    if (!form.title.trim() || !form.content.trim()) {
+    if (!form.title.trim() || !form.content.trim() || !profile) {
       toast.error('Title and content are required')
       return
     }
     setSubmitting(true)
+    try {
+      const { data: cls } = await supabase.from('classes').select('id').eq('instructor_id', profile.id).maybeSingle()
+      if (!cls) {
+        toast.error('No class found. Set up your class first.')
+        return
+      }
 
-    const { data: cls } = await supabase.from('classes').select('id').eq('instructor_id', profile!.id).maybeSingle()
-    if (!cls) {
-      toast.error('No class found. Set up your class first.')
-      setSubmitting(false)
-      return
-    }
-
-    const { error } = await supabase.from('posts').insert({
-      author_id: profile!.id,
-      type: form.type,
-      title: form.title,
-      content: form.content,
-      due_date: form.due_date || null,
-      points_value: form.points_value ? parseInt(form.points_value) : 0,
-      resource_url: form.resource_url || null,
-      class_id: cls.id,
-      is_hub_post: false,
-    })
-    if (error) {
-      toast.error('Failed to create post')
-    } else {
+      const { error } = await supabase.from('posts').insert({
+        author_id: profile.id,
+        type: form.type,
+        title: form.title,
+        content: form.content,
+        due_date: form.due_date || null,
+        points_value: form.points_value ? parseInt(form.points_value) : 0,
+        resource_url: form.resource_url || null,
+        class_id: cls.id,
+        is_hub_post: false,
+      })
+      if (error) { toast.error('Failed to create post'); return }
       toast.success('Post created!')
       setShowCreate(false)
-      setForm({ type: 'announcement', title: '', content: '', due_date: '', points_value: '', resource_url: '' })
+      setForm({ ...EMPTY_FORM })
 
-      // Notify only students in this class
-      const { data: students } = await supabase.from('profiles').select('id').eq('role', 'student').eq('class_id', cls.id)
-      if (students) {
+      // Batch notify all class students in one insert.
+      const { data: students } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('role', 'student')
+        .eq('class_id', cls.id)
+        .limit(500)
+      if (students && students.length > 0) {
         await supabase.from('notifications').insert(
           students.map(s => ({
             user_id: s.id,
@@ -130,9 +129,11 @@ export default function Posts() {
           }))
         )
       }
-      loadPosts()
+    } catch (e: any) {
+      toast.error('Create failed: ' + (e?.message ?? 'unknown error'))
+    } finally {
+      setSubmitting(false)
     }
-    setSubmitting(false)
   }
 
   const filtered = posts.filter(p => {
@@ -140,14 +141,6 @@ export default function Posts() {
     const matchSearch = !search || p.title.toLowerCase().includes(search.toLowerCase()) || p.content.toLowerCase().includes(search.toLowerCase())
     return matchFilter && matchSearch
   })
-
-  const postTypeStyles: Record<string, string> = {
-    announcement: 'badge-announcement',
-    assignment: 'badge-assignment',
-    question: 'badge-question',
-    resource: 'badge-resource',
-    task: 'badge-task',
-  }
 
   return (
     <Layout title="Posts">
@@ -159,29 +152,40 @@ export default function Posts() {
           <p className="text-slate-400 text-sm mt-0.5">{posts.length} posts total</p>
         </div>
         {profile?.role === 'instructor' && (
-          <button
-            onClick={() => setShowCreate(true)}
-            className="flex items-center gap-2 bg-primary-600 hover:bg-primary-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-          >
-            <Plus size={16} />
-            New Post
-          </button>
+          myClassId ? (
+            <button
+              onClick={() => setShowCreate(true)}
+              className="flex items-center gap-2 bg-primary-600 hover:bg-primary-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+            >
+              <Plus size={16} aria-hidden="true" />
+              New Post
+            </button>
+          ) : (
+            <Link
+              href="/setup-class"
+              className="flex items-center gap-2 bg-accent hover:bg-accent/90 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+            >
+              <Plus size={16} aria-hidden="true" />
+              Set Up Class
+            </Link>
+          )
         )}
       </div>
 
       {/* Filters */}
       <div className="flex gap-3 mb-6 flex-wrap">
         <div className="flex-1 min-w-0 relative">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden="true" />
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search posts..."
+            aria-label="Search posts"
             className="w-full bg-card border border-border rounded-lg pl-9 pr-4 py-2 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-primary-500"
           />
         </div>
         <div className="flex gap-1.5 flex-wrap">
-          {(['all', ...POST_TYPES] as const).map(type => (
+          {FILTER_OPTIONS.map(type => (
             <button
               key={type}
               onClick={() => setFilter(type)}
@@ -189,7 +193,7 @@ export default function Posts() {
                 filter === type ? 'bg-primary-600 text-white' : 'bg-card border border-border text-slate-400 hover:text-white'
               }`}
             >
-              {type === 'all' ? 'All' : `${TYPE_ICONS[type]} ${type}`}
+              {type === 'all' ? 'All' : `${POST_TYPE_ICONS[type as PostType]} ${type}`}
             </button>
           ))}
         </div>
@@ -197,8 +201,15 @@ export default function Posts() {
 
       {/* Posts List */}
       {loading ? (
-        <div className="flex items-center justify-center py-16">
-          <div className="w-8 h-8 rounded-full border-2 border-primary-500 border-t-transparent animate-spin" />
+        <div className="flex items-center justify-center py-16" role="status" aria-label="Loading posts">
+          <div className="w-8 h-8 rounded-full border-2 border-primary-500 border-t-transparent animate-spin motion-reduce:animate-none" />
+        </div>
+      ) : !myClassId && profile?.role === 'instructor' ? (
+        <div className="card p-12 text-center">
+          <p className="text-slate-500">Set up your class to start posting.</p>
+          <Link href="/setup-class" className="text-primary-400 text-sm hover:underline mt-2 inline-block">
+            Go to setup →
+          </Link>
         </div>
       ) : !profile?.class_id && profile?.role === 'student' ? (
         <div className="card p-12 text-center">
@@ -214,10 +225,10 @@ export default function Posts() {
             <Link key={post.id} href={`/posts/${post.id}`}
               className="card p-5 block glow-hover transition-all">
               <div className="flex items-start gap-4">
-                <div className="text-2xl flex-shrink-0 mt-0.5">{TYPE_ICONS[post.type as PostType]}</div>
+                <div className="text-2xl flex-shrink-0 mt-0.5" aria-hidden="true">{POST_TYPE_ICONS[post.type as PostType]}</div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
-                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${postTypeStyles[post.type]}`}>
+                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${POST_TYPE_STYLES[post.type] || ''}`}>
                       {post.type}
                     </span>
                     {post.points_value ? (
@@ -240,13 +251,13 @@ export default function Posts() {
                   )}
                   <div className="flex items-center gap-4 mt-3">
                     <span className="text-xs text-slate-600">
-                      {(post as any).author?.full_name || 'Unknown'}
+                      {post.author?.full_name ?? 'Unknown'}
                     </span>
                     <span className="text-xs text-slate-600">
                       {formatDistanceToNow(new Date(post.created_at), { addSuffix: true })}
                     </span>
                     <div className="flex items-center gap-1 text-slate-600">
-                      <MessageSquare size={12} />
+                      <MessageSquare size={12} aria-hidden="true" />
                       <span className="text-xs">{replyCounts[post.id] || 0}</span>
                     </div>
                   </div>
@@ -259,38 +270,41 @@ export default function Posts() {
 
       {/* Create Post Modal */}
       {showCreate && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-label="Create post">
           <div className="card w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between p-5 border-b border-border">
               <h2 className="font-display font-bold text-white">Create Post</h2>
-              <button onClick={() => setShowCreate(false)} className="text-slate-500 hover:text-white">
-                <X size={18} />
+              <button onClick={() => setShowCreate(false)} className="text-slate-500 hover:text-white" aria-label="Close">
+                <X size={18} aria-hidden="true" />
               </button>
             </div>
             <div className="p-5 space-y-4">
               {/* Type selector */}
               <div>
-                <label className="text-xs text-slate-400 mb-2 block">Post Type</label>
+                <span className="text-xs text-slate-400 mb-2 block">Post Type</span>
                 <div className="grid grid-cols-3 gap-2">
                   {POST_TYPES.map(type => (
                     <button
                       key={type}
+                      type="button"
                       onClick={() => setForm({ ...form, type })}
+                      aria-pressed={form.type === type}
                       className={`py-2 px-3 rounded-lg text-xs font-medium capitalize transition-all ${
                         form.type === type
-                          ? `${postTypeStyles[type]} ring-1 ring-current`
+                          ? `${POST_TYPE_STYLES[type]} ring-1 ring-current`
                           : 'bg-surface border border-border text-slate-400 hover:text-white'
                       }`}
                     >
-                      {TYPE_ICONS[type]} {type}
+                      {POST_TYPE_ICONS[type]} {type}
                     </button>
                   ))}
                 </div>
               </div>
 
               <div>
-                <label className="text-xs text-slate-400 mb-1 block">Title</label>
+                <label className="text-xs text-slate-400 mb-1 block" htmlFor="post-title">Title</label>
                 <input
+                  id="post-title"
                   value={form.title}
                   onChange={e => setForm({ ...form, title: e.target.value })}
                   placeholder="Post title..."
@@ -299,8 +313,9 @@ export default function Posts() {
               </div>
 
               <div>
-                <label className="text-xs text-slate-400 mb-1 block">Content</label>
+                <label className="text-xs text-slate-400 mb-1 block" htmlFor="post-content">Content</label>
                 <textarea
+                  id="post-content"
                   value={form.content}
                   onChange={e => setForm({ ...form, content: e.target.value })}
                   placeholder="Write your post content..."
@@ -312,8 +327,9 @@ export default function Posts() {
               {(form.type === 'assignment' || form.type === 'task') && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs text-slate-400 mb-1 block">Due Date</label>
+                    <label className="text-xs text-slate-400 mb-1 block" htmlFor="post-due">Due Date</label>
                     <input
+                      id="post-due"
                       type="datetime-local"
                       value={form.due_date}
                       onChange={e => setForm({ ...form, due_date: e.target.value })}
@@ -321,9 +337,11 @@ export default function Posts() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs text-slate-400 mb-1 block">Points Value</label>
+                    <label className="text-xs text-slate-400 mb-1 block" htmlFor="post-points">Points Value</label>
                     <input
+                      id="post-points"
                       type="number"
+                      min="0"
                       value={form.points_value}
                       onChange={e => setForm({ ...form, points_value: e.target.value })}
                       placeholder="e.g. 50"
@@ -335,8 +353,9 @@ export default function Posts() {
 
               {form.type === 'resource' && (
                 <div>
-                  <label className="text-xs text-slate-400 mb-1 block">Resource URL</label>
+                  <label className="text-xs text-slate-400 mb-1 block" htmlFor="post-url">Resource URL</label>
                   <input
+                    id="post-url"
                     type="url"
                     value={form.resource_url}
                     onChange={e => setForm({ ...form, resource_url: e.target.value })}

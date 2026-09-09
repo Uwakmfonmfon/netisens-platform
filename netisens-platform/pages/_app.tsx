@@ -1,5 +1,5 @@
 import type { AppProps } from 'next/app'
-import { useEffect, useState, createContext, useContext } from 'react'
+import { useEffect, useState, createContext, useContext, useRef } from 'react'
 import { supabase, type Profile } from '@/lib/supabase'
 import { Toaster } from 'react-hot-toast'
 import '@/styles/globals.css'
@@ -26,14 +26,27 @@ export default function App({ Component, pageProps }: AppProps) {
   const [user, setUser] = useState<any>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [loading, setLoading] = useState(true)
+  const fetchingFor = useRef<string | null>(null)
 
   const fetchProfile = async (userId: string) => {
-    const { data } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', userId)
-      .single()
-    if (data) setProfile(data)
+    // De-dupe concurrent fetches for the same user.
+    if (fetchingFor.current === userId) return
+    fetchingFor.current = userId
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', userId)
+        .single()
+      if (error) {
+        // Profile row may not exist yet (signup trigger race). Will retry on next auth change.
+        console.warn('fetchProfile error:', error.message)
+        return
+      }
+      if (data) setProfile(data)
+    } finally {
+      fetchingFor.current = null
+    }
   }
 
   const refreshProfile = () => {
@@ -41,26 +54,40 @@ export default function App({ Component, pageProps }: AppProps) {
   }
 
   useEffect(() => {
+    let mounted = true
+
     supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!mounted) return
       setUser(session?.user ?? null)
       if (session?.user) fetchProfile(session.user.id)
       setLoading(false)
     })
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return
       setUser(session?.user ?? null)
       if (session?.user) fetchProfile(session.user.id)
       else setProfile(null)
     })
 
-    return () => subscription.unsubscribe()
+    return () => {
+      mounted = false
+      subscription.unsubscribe()
+    }
   }, [])
 
-  // Update last_active periodically
+  // Update last_active periodically (skip in dev to avoid hammering DB).
   useEffect(() => {
     if (!user) return
+    if (process.env.NODE_ENV !== 'production') return
     const update = () => {
-      supabase.from('profiles').update({ last_active: new Date().toISOString() }).eq('id', user.id)
+      supabase
+        .from('profiles')
+        .update({ last_active: new Date().toISOString() })
+        .eq('id', user.id)
+        .then(({ error }) => {
+          if (error) console.warn('last_active update failed:', error.message)
+        })
     }
     update()
     const interval = setInterval(update, 5 * 60 * 1000)

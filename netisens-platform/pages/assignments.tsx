@@ -26,49 +26,61 @@ export default function Assignments() {
 
   const loadAssignments = async () => {
     if (!profile) return
+    try {
+      let classId: string | null = null
+      if (profile.role === 'instructor') {
+        const { data: cls } = await supabase.from('classes').select('id').eq('instructor_id', profile.id).maybeSingle()
+        classId = cls?.id ?? null
+      } else {
+        classId = profile.class_id ?? null
+      }
 
-    let classId: string | null = null
-    if (profile.role === 'instructor') {
-      const { data: cls } = await supabase.from('classes').select('id').eq('instructor_id', profile.id).maybeSingle()
-      classId = cls?.id || null
-    } else {
-      classId = profile.class_id || null
-    }
+      if (!classId) { setLoading(false); return }
 
-    if (!classId) { setLoading(false); return }
+      const { data: posts, error: postsErr } = await supabase
+        .from('posts')
+        .select('*, author:profiles(full_name)')
+        .in('type', ['assignment', 'task'])
+        .eq('class_id', classId)
+        .order('created_at', { ascending: false })
+        .limit(200)
+      if (postsErr) throw postsErr
+      if (!posts || posts.length === 0) { setAssignments([]); setLoading(false); return }
 
-    const { data: posts } = await supabase
-      .from('posts')
-      .select('*, author:profiles(full_name)')
-      .in('type', ['assignment', 'task'])
-      .eq('class_id', classId)
-      .order('created_at', { ascending: false })
-
-    if (!posts) { setLoading(false); return }
-
-    if (profile?.role === 'student') {
-      const enriched = await Promise.all(posts.map(async post => {
-        const { data: sub } = await supabase
+      if (profile.role === 'student') {
+        // Batch fetch all submissions for this student across all the listed posts.
+        const postIds = posts.map(p => p.id)
+        const { data: subs, error: subsErr } = await supabase
           .from('submissions')
-          .select('graded, score')
-          .eq('post_id', post.id)
+          .select('post_id, graded, score')
           .eq('student_id', profile.id)
-          .single()
-        return { ...post, submitted: !!sub, graded: sub?.graded || false, score: sub?.score }
-      }))
-      setAssignments(enriched)
-    } else {
-      // Instructor: show submission counts
-      const enriched = await Promise.all(posts.map(async post => {
-        const { count } = await supabase
+          .in('post_id', postIds)
+        if (subsErr) throw subsErr
+        const subMap: Record<string, { graded: boolean; score?: number }> = {}
+        ;(subs || []).forEach(s => { subMap[s.post_id] = { graded: s.graded, score: s.score ?? undefined } })
+        const enriched = posts.map(post => {
+          const sub = subMap[post.id]
+          return { ...post, submitted: !!sub, graded: sub?.graded || false, score: sub?.score }
+        })
+        setAssignments(enriched)
+      } else {
+        // Instructor: batch fetch submission counts per post.
+        const postIds = posts.map(p => p.id)
+        const { data: subs, error: subsErr } = await supabase
           .from('submissions')
-          .select('*', { count: 'exact', head: true })
-          .eq('post_id', post.id)
-        return { ...post, submission_count: count || 0 }
-      }))
-      setAssignments(enriched)
+          .select('post_id')
+          .in('post_id', postIds)
+        if (subsErr) throw subsErr
+        const countMap: Record<string, number> = {}
+        ;(subs || []).forEach(s => { countMap[s.post_id] = (countMap[s.post_id] || 0) + 1 })
+        const enriched = posts.map(post => ({ ...post, submission_count: countMap[post.id] || 0 }))
+        setAssignments(enriched)
+      }
+    } catch (e: any) {
+      console.warn('assignments load failed:', e?.message)
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }
 
   const filtered = assignments.filter(a => {
@@ -91,22 +103,22 @@ export default function Assignments() {
     }
     if (a.graded) return (
       <span className="flex items-center gap-1 text-xs text-accent">
-        <Star size={11} /> {a.score}/100
+        <Star size={11} aria-hidden="true" /> {a.score}/100
       </span>
     )
     if (a.submitted) return (
       <span className="flex items-center gap-1 text-xs text-blue-400">
-        <CheckCircle size={11} /> Submitted
+        <CheckCircle size={11} aria-hidden="true" /> Submitted
       </span>
     )
     if (a.due_date && isPast(new Date(a.due_date))) return (
       <span className="flex items-center gap-1 text-xs text-red-400">
-        <AlertCircle size={11} /> Overdue
+        <AlertCircle size={11} aria-hidden="true" /> Overdue
       </span>
     )
     return (
       <span className="flex items-center gap-1 text-xs text-yellow-400">
-        <Clock size={11} /> Pending
+        <Clock size={11} aria-hidden="true" /> Pending
       </span>
     )
   }
@@ -115,7 +127,7 @@ export default function Assignments() {
     <Layout title="Assignments">
       <div className="mb-6">
         <h1 className="text-2xl font-display font-bold text-white flex items-center gap-2">
-          <CheckSquare size={22} />
+          <CheckSquare size={22} aria-hidden="true" />
           Assignments
         </h1>
         <p className="text-slate-400 text-sm mt-1">{assignments.length} total</p>
@@ -123,10 +135,12 @@ export default function Assignments() {
 
       {/* Filter tabs (students only) */}
       {profile?.role === 'student' && (
-        <div className="flex gap-2 mb-6">
+        <div className="flex gap-2 mb-6" role="tablist" aria-label="Filter assignments">
           {(['all', 'pending', 'submitted', 'graded'] as const).map(f => (
             <button
               key={f}
+              role="tab"
+              aria-selected={filter === f}
               onClick={() => setFilter(f)}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition-all ${
                 filter === f ? 'bg-primary-600 text-white' : 'bg-card border border-border text-slate-400 hover:text-white'
@@ -139,12 +153,12 @@ export default function Assignments() {
       )}
 
       {loading ? (
-        <div className="flex justify-center py-16">
-          <div className="w-8 h-8 rounded-full border-2 border-primary-500 border-t-transparent animate-spin" />
+        <div className="flex justify-center py-16" role="status" aria-label="Loading assignments">
+          <div className="w-8 h-8 rounded-full border-2 border-primary-500 border-t-transparent animate-spin motion-reduce:animate-none" />
         </div>
       ) : filtered.length === 0 ? (
         <div className="card p-12 text-center">
-          <CheckSquare size={32} className="text-slate-600 mx-auto mb-2" />
+          <CheckSquare size={32} className="text-slate-600 mx-auto mb-2" aria-hidden="true" />
           <p className="text-slate-500">No assignments found</p>
         </div>
       ) : (
@@ -170,7 +184,7 @@ export default function Assignments() {
                 <div className="text-right flex-shrink-0">
                   {a.due_date && (
                     <div className={`text-xs ${isPast(new Date(a.due_date)) && !a.submitted ? 'text-red-400' : 'text-slate-500'}`}>
-                      <Clock size={11} className="inline mr-1" />
+                      <Clock size={11} className="inline mr-1" aria-hidden="true" />
                       {isPast(new Date(a.due_date))
                         ? `Ended ${formatDistanceToNow(new Date(a.due_date), { addSuffix: true })}`
                         : `Due ${formatDistanceToNow(new Date(a.due_date), { addSuffix: true })}`}

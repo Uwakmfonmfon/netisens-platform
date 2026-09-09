@@ -20,37 +20,45 @@ export default function SetupClass() {
   }, [profile, authLoading])
 
   const checkExisting = async () => {
-    const { data } = await supabase.from('classes').select('id').eq('instructor_id', profile!.id).maybeSingle()
+    if (!profile) return
+    const { data } = await supabase.from('classes').select('id').eq('instructor_id', profile.id).maybeSingle()
     if (data) router.push('/dashboard')
   }
 
   const createClass = async () => {
+    if (!profile) return
     if (!form.name.trim()) { toast.error('Class name is required'); return }
     if (!form.class_code.trim()) { toast.error('Class code is required'); return }
 
     setSubmitting(true)
-    const { data: existing } = await supabase.from('classes').select('id').eq('class_code', form.class_code.toUpperCase()).maybeSingle()
-    if (existing) {
-      toast.error('That class code is already taken. Pick another.')
+    try {
+      const { data: existing } = await supabase.from('classes').select('id').eq('class_code', form.class_code.toUpperCase()).maybeSingle()
+      if (existing) {
+        toast.error('That class code is already taken. Pick another.')
+        return
+      }
+
+      const { error } = await supabase.from('classes').insert({
+        instructor_id: profile.id,
+        name: form.name,
+        class_code: form.class_code.toUpperCase(),
+        description: form.description || null,
+      })
+
+      if (error) {
+        // Unique constraint violation (race condition)
+        if (error.code === '23505') toast.error('That class code is already taken.')
+        else toast.error('Failed to create class: ' + error.message)
+        return
+      }
+
+      toast.success('Class created!')
+      router.push('/dashboard')
+    } catch (e: any) {
+      toast.error('Failed: ' + (e?.message ?? 'unknown error'))
+    } finally {
       setSubmitting(false)
-      return
     }
-
-    const { error } = await supabase.from('classes').insert({
-      instructor_id: profile!.id,
-      name: form.name,
-      class_code: form.class_code.toUpperCase(),
-      description: form.description || null,
-    })
-
-    if (error) {
-      toast.error('Failed to create class')
-      setSubmitting(false)
-      return
-    }
-
-    toast.success('Class created!')
-    router.push('/dashboard')
   }
 
   return (
@@ -60,7 +68,7 @@ export default function SetupClass() {
         <div className="w-full max-w-md">
           <div className="text-center mb-8">
             <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-primary-600 mb-4">
-              <GraduationCap size={28} className="text-white" />
+              <GraduationCap size={28} className="text-white" aria-hidden="true" />
             </div>
             <h1 className="text-2xl font-display font-bold text-white">Set Up Your Class</h1>
             <p className="text-slate-400 mt-1 text-sm">One last step before you start teaching</p>
@@ -68,8 +76,9 @@ export default function SetupClass() {
 
           <div className="card p-8 space-y-4">
             <div>
-              <label className="block text-sm text-slate-400 mb-1">Class Name</label>
+              <label className="block text-sm text-slate-400 mb-1" htmlFor="class-name">Class Name</label>
               <input
+                id="class-name"
                 value={form.name}
                 onChange={e => setForm({ ...form, name: e.target.value })}
                 placeholder="e.g. Frontend Web Dev — Cohort 1"
@@ -78,8 +87,9 @@ export default function SetupClass() {
             </div>
 
             <div>
-              <label className="block text-sm text-slate-400 mb-1">Class Join Code</label>
+              <label className="block text-sm text-slate-400 mb-1" htmlFor="class-code">Class Join Code</label>
               <input
+                id="class-code"
                 value={form.class_code}
                 onChange={e => setForm({ ...form, class_code: e.target.value.toUpperCase() })}
                 placeholder="e.g. WAKKY-A1"
@@ -89,8 +99,9 @@ export default function SetupClass() {
             </div>
 
             <div>
-              <label className="block text-sm text-slate-400 mb-1">Description (optional)</label>
+              <label className="block text-sm text-slate-400 mb-1" htmlFor="class-desc">Description (optional)</label>
               <textarea
+                id="class-desc"
                 value={form.description}
                 onChange={e => setForm({ ...form, description: e.target.value })}
                 placeholder="A short description of your class..."
